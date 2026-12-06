@@ -1,0 +1,149 @@
+{
+  "_type": "export",
+  "__export_format": 4,
+  "__export_source": "entretempo",
+  "resources": [
+    {
+      "_id": "wrk_cantina",
+      "_type": "workspace",
+      "name": "Entretempo API",
+      "description": "Configure base_url e tokens no ambiente antes de usar."
+    },
+    {
+      "_id": "env_cantina",
+      "_type": "environment",
+      "parentId": "wrk_cantina",
+      "name": "Local",
+      "data": {
+        "base_url": "http://localhost:3001/api",
+        "student_token": "",
+        "staff_token": ""
+      }
+    },
+    {
+      "_id": "req_health",
+      "_type": "request",
+      "parentId": "wrk_cantina",
+      "name": "Saúde",
+      "method": "GET",
+      "url": "{{ _.base_url }}/health"
+    },
+    {
+      "_id": "req_register",
+      "_type": "request",
+      "parentId": "wrk_cantina",
+      "name": "Cadastrar estudante",
+      "method": "POST",
+      "url": "{{ _.base_url }}/auth/register",
+      "headers": [{ "name": "Content-Type", "value": "application/json" }],
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\"name\":\"Estudante Exemplo\",\"email\":\"aluno@exemplo.com\",\"password\":\"SenhaExemplo123!\"}"
+      }
+    },
+    {
+      "_id": "req_login",
+      "_type": "request",
+      "parentId": "wrk_cantina",
+      "name": "Entrar",
+      "method": "POST",
+      "url": "{{ _.base_url }}/auth/login",
+      "headers": [{ "name": "Content-Type", "value": "application/json" }],
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\"email\":\"aluno@exemplo.com\",\"password\":\"SenhaExemplo123!\"}"
+      }
+    },
+    {
+      "_id": "req_categories",
+      "_type": "request",
+      "parentId": "wrk_cantina",
+      "name": "Categorias",
+      "method": "GET",
+      "url": "{{ _.base_url }}/categories"
+    },
+    {
+      "_id": "req_get_settings",
+      "_type": "request",
+      "parentId": "wrk_cantina",
+      "name": "Consultar WhatsApp da cantina",
+      "method": "GET",
+      "url": "{{ _.base_url }}/settings"
+    },
+    {
+      "_id": "req_put_settings",
+      "_type": "request",
+      "parentId": "wrk_cantina",
+      "name": "Configurar WhatsApp (cantina)",
+      "method": "PUT",
+      "url": "{{ _.base_url }}/settings",
+      "headers": [
+        { "name": "Content-Type", "value": "application/json" },
+        { "name": "Authorization", "value": "Bearer {{ _.staff_token }}" }
+      ],
+      "body": { "mimeType": "application/json", "text": "{\"whatsappNumber\":\"5511999999999\"}" }
+    },
+    {
+      "_id": "req_products",
+      "_type": "request",
+      "parentId": "wrk_cantina",
+      "name": "Cardápio",
+      "method": "GET",
+      "url": "{{ _.base_url }}/products"
+    },
+    {
+      "_id": "req_orders",
+      "_type": "request",
+      "parentId": "wrk_cantina",
+      "name": "Consultar pedidos",
+      "method": "GET",
+      "url": "{{ _.base_url }}/orders",
+      "headers": [
+        { "name": "Authorization", "value": "Bearer {{ _.student_token }}" }
+      ]
+    },
+    {
+      "_id": "req_create_order",
+      "_type": "request",
+      "parentId": "wrk_cantina",
+      "name": "Criar pedido (ajuste data e ID)",
+      "method": "POST",
+      "url": "{{ _.base_url }}/orders",
+      "headers": [
+        { "name": "Content-Type", "value": "application/json" },
+        { "name": "Authorization", "value": "Bearer {{ _.student_token }}" }
+      ],
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\"pickupAt\":\"2026-12-07T15:00:00.000Z\",\"items\":[{\"productId\":1,\"quantity\":1}]}"
+      }
+    },
+    {
+      "_id": "req_status",
+      "_type": "request",
+      "parentId": "wrk_cantina",
+      "name": "Iniciar preparo (ajuste ID)",
+      "method": "PATCH",
+      "url": "{{ _.base_url }}/orders/1/status",
+      "headers": [
+        { "name": "Content-Type", "value": "application/json" },
+        { "name": "Authorization", "value": "Bearer {{ _.staff_token }}" }
+      ],
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\"status\":\"preparing\"}"
+      }
+    },
+    {
+      "_id": "req_admin_products",
+      "_type": "request",
+      "parentId": "wrk_cantina",
+      "name": "Produtos da cantina",
+      "method": "GET",
+      "url": "{{ _.base_url }}/admin/products",
+      "headers": [
+        { "name": "Authorization", "value": "Bearer {{ _.staff_token }}" }
+      ]
+    }
+  ]
+}

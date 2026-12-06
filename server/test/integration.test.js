@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import bcrypt from 'bcryptjs';
+import pg from 'pg';
+import { createApp } from '../src/app.js';
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+test('fluxos da API com PostgreSQL e pedidos concorrentes', { skip: !databaseUrl && 'Defina TEST_DATABASE_URL para um banco de teste descartável.' }, async () => {
+  const schema = `test_${randomBytes(8).toString('hex')}`;
+  const admin = new pg.Pool({ connectionString: databaseUrl });
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const pool = new pg.Pool({ connectionString: databaseUrl, options: `-c search_path=${schema}` });
+  let server;
+  try {
+    await pool.query(await readFile(new URL('../sql/schema.sql', import.meta.url), 'utf8'));
+    await pool.query("INSERT INTO categories(name) VALUES ('Salgados')");
+    await pool.query("INSERT INTO products(category_id,name,price_cents,stock) VALUES(1,'Lanche',1000,1)");
+    await pool.query("INSERT INTO users(name,email,password_hash,role) VALUES($1,$2,$3,'staff')", ['Cantina','staff@example.com',await bcrypt.hash('senhaCantina123', 10)]);
+    server = createApp(pool, { jwtSecret: 'segredo-de-teste-com-mais-de-32-caracteres', clientOrigin: 'http://localhost:5173' }).listen(0);
+    await new Promise(resolve => server.once('listening', resolve));
+    const base = `http://127.0.0.1:${server.address().port}/api`;
+    const call = async (path, method = 'GET', body, token) => {
+      const response = await fetch(base + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+      return { status: response.status, body: response.status === 204 ? null : await response.json() };
+    };
+    const register = await call('/auth/register', 'POST', { name: 'Aluno', email: 'aluno@example.com', password: 'senhaAluno123' });
+    assert.equal(register.status, 201);
+    const token = register.body.token;
+    const other = await call('/auth/register', 'POST', { name: 'Outro', email: 'outro@example.com', password: 'senhaOutro123' });
+    assert.equal((await call('/auth/register', 'POST', { name: 'Duplicado', email: 'aluno@example.com', password: 'senhaAluno123' })).status, 409);
+    assert.equal((await call('/admin/products', 'GET', undefined, token)).status, 403);
+    const staff = await call('/auth/login', 'POST', { email: 'staff@example.com', password: 'senhaCantina123' });
+    assert.equal(staff.status, 200);
+    assert.equal((await call('/settings')).body.whatsappNumber, null);
+    assert.equal((await call('/settings', 'PUT', { whatsappNumber: '5511999999999' }, token)).status, 403);
+    assert.equal((await call('/settings', 'PUT', { whatsappNumber: 'abc' }, staff.body.token)).status, 400);
+    assert.equal((await call('/settings', 'PUT', { whatsappNumber: '5511999999999' }, staff.body.token)).status, 200);
+    assert.equal((await call('/settings')).body.whatsappNumber, '5511999999999');
+    assert.equal((await call('/products', 'POST', { categoryId: 1, name: 'Outro produto', description: '', priceCents: 500, stock: 3, active: true }, token)).status, 403);
+    const newProduct = await call('/products', 'POST', { categoryId: 1, name: 'Produto da cantina', description: '', priceCents: 500, stock: 3, active: true }, staff.body.token);
+    assert.equal(newProduct.status, 201);
+    assert.equal((await call(`/products/${newProduct.body.id}`, 'DELETE', undefined, staff.body.token)).status, 204);
+    assert.equal((await call('/products')).body.some(product => product.id === newProduct.body.id), false);
+    const migration = await readFile(new URL('../sql/migrations/001_store_settings.sql', import.meta.url), 'utf8');
+    await pool.query(migration);
+    await pool.query(migration);
+    assert.equal((await call('/settings')).body.whatsappNumber, '5511999999999');
+    assert.equal((await pool.query('SELECT stock FROM products WHERE id=1')).rows[0].stock, 1);
+    const body = { pickupAt: new Date(Date.now() + 3600000).toISOString(), items: [{ productId: 1, quantity: 1 }] };
+    const attempts = await Promise.all([call('/orders','POST',body,token), call('/orders','POST',body,other.body.token)]);
+    assert.deepEqual(attempts.map(a => a.status).sort(), [201,409]);
+    assert.equal((await pool.query('SELECT stock FROM products WHERE id=1')).rows[0].stock, 0);
+    assert.equal((await call('/products/1','PUT',{ categoryId: 1, name: 'Lanche', description: '', priceCents: 1000, stock: 1, active: true, version: 0 },staff.body.token)).status, 409);
+    assert.equal((await pool.query('SELECT stock FROM products WHERE id=1')).rows[0].stock, 0);
+    const winner = attempts.find(a => a.status === 201);
+    assert.equal(winner.body.items[0].unitPriceCents, 1000);
+    assert.equal(winner.body.items[0].name, 'Lanche');
+    const owner = attempts[0].status === 201 ? token : other.body.token;
+    const stranger = attempts[0].status === 201 ? other.body.token : token;
+    const id = winner.body.id;
+    assert.equal((await call(`/orders/${id}/status`,'PATCH',{ status: 'cancelled' },stranger)).status, 403);
+    assert.equal((await call(`/orders/${id}/status`,'PATCH',{ status: 'ready' },staff.body.token)).status, 409);
+    assert.equal((await call(`/orders/${id}/status`,'PATCH',{ status: 'cancelled' },owner)).status, 200);
+    assert.equal((await call(`/orders/${id}/status`,'PATCH',{ status: 'cancelled' },owner)).status, 409);
+    assert.equal((await pool.query('SELECT stock FROM products WHERE id=1')).rows[0].stock, 1);
+    const order = await call('/orders','POST',body,token);
+    assert.equal(order.status, 201);
+    assert.equal((await call(`/orders/${order.body.id}/status`,'PATCH',{ status: 'preparing' },staff.body.token)).status, 200);
+    assert.equal((await call(`/orders/${order.body.id}/status`,'PATCH',{ status: 'cancelled' },token)).status, 409);
+    assert.equal((await call(`/orders/${order.body.id}/status`,'PATCH',{ status: 'ready' },staff.body.token)).status, 200);
+    assert.equal((await call(`/orders/${order.body.id}/status`,'PATCH',{ status: 'delivered' },staff.body.token)).status, 200);
+    const history = await call('/orders','GET',undefined,token);
+    assert.equal(history.status, 200);
+    assert.equal(history.body.find(o => o.id === order.body.id).items[0].unitPriceCents, 1000);
+    const seedEnvironment = { ...process.env, DATABASE_URL: databaseUrl, JWT_SECRET: 'segredo-de-teste-com-mais-de-32-caracteres', SEED_ADMIN_EMAIL: 'seed@example.com', SEED_ADMIN_PASSWORD: 'senhaExemplo123', PGOPTIONS: `-c search_path=${schema}` };
+    for (let i = 0; i < 2; i++) {
+      const seed = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/seed.js', import.meta.url))], { env: seedEnvironment, encoding: 'utf8' });
+      assert.equal(seed.status, 0, seed.stderr);
+      if (i === 0) await pool.query("UPDATE products SET stock=7 WHERE name='Pão de queijo'");
+    }
+    assert.equal(Number((await pool.query("SELECT count(*) FROM products WHERE name='Pão de queijo'")).rows[0].count), 1);
+    assert.equal((await pool.query("SELECT stock FROM products WHERE name='Pão de queijo'")).rows[0].stock, 7);
+    assert.equal(Number((await pool.query('SELECT count(*) FROM categories')).rows[0].count), 3);
+    assert.equal(Number((await pool.query('SELECT count(*) FROM products')).rows[0].count), 8);
+  } finally {
+    if (server) await new Promise(resolve => server.close(resolve));
+    await pool.end();
+    await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+    await admin.end();
+  }
+});
