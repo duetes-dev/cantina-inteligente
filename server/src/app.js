@@ -102,13 +102,13 @@ export function createApp(pool, settings) {
   app.get('/api/admin/products', authenticate, staff, asyncRoute(async (_req, res) => res.json((await pool.query('SELECT p.*,c.name AS category_name FROM products p JOIN categories c ON c.id=p.category_id ORDER BY p.name')).rows)));
   app.post('/api/products', authenticate, staff, asyncRoute(async (req, res) => {
     const p = productSchema.parse(req.body);
-    const { rows } = await pool.query('INSERT INTO products(category_id,name,description,price_cents,stock,active) VALUES($1,$2,$3,$4,$5,$6) RETURNING *', [p.categoryId,p.name,p.description,p.priceCents,p.stock,p.active]); res.status(201).json(rows[0]);
+    const { rows } = await pool.query('INSERT INTO products(category_id,name,description,price_cents,stock,active) VALUES($1,$2,$3,$4,$5,$6) RETURNING *', [p.categoryId, p.name, p.description, p.priceCents, p.stock, p.active]); res.status(201).json(rows[0]);
   }));
   app.put('/api/products/:id', authenticate, staff, asyncRoute(async (req, res) => {
     const p = productSchema.parse(req.body);
     const version = z.number().int().min(0).parse(req.body.version);
     const id = idSchema.parse(req.params.id);
-    const { rows } = await pool.query('UPDATE products SET category_id=$1,name=$2,description=$3,price_cents=$4,stock=$5,active=$6,version=version+1 WHERE id=$7 AND version=$8 RETURNING *', [p.categoryId,p.name,p.description,p.priceCents,p.stock,p.active,id,version]);
+    const { rows } = await pool.query('UPDATE products SET category_id=$1,name=$2,description=$3,price_cents=$4,stock=$5,active=$6,version=version+1 WHERE id=$7 AND version=$8 RETURNING *', [p.categoryId, p.name, p.description, p.priceCents, p.stock, p.active, id, version]);
     if (!rows[0]) {
       const exists = await pool.query('SELECT id FROM products WHERE id=$1', [id]);
       if (!exists.rowCount) throw new HttpError(404, 'Produto não encontrado.');
@@ -124,7 +124,7 @@ export function createApp(pool, settings) {
   app.post('/api/orders', authenticate, asyncRoute(async (req, res) => {
     const data = validateOrderInput(req.body);
     const order = await transaction(async client => {
-      const ids = data.items.map(item => item.productId).sort((a,b) => a-b);
+      const ids = data.items.map(item => item.productId).sort((a, b) => a - b);
       const { rows } = await client.query('SELECT * FROM products WHERE id=ANY($1::int[]) ORDER BY id FOR UPDATE', [ids]);
       if (rows.length !== ids.length) throw new HttpError(404, 'Um dos produtos não foi encontrado.');
       let total = 0;
@@ -133,22 +133,24 @@ export function createApp(pool, settings) {
         if (!product.active || product.stock < item.quantity) throw new HttpError(409, `Estoque insuficiente ou produto indisponível: ${product.name}.`);
         total += product.price_cents * item.quantity;
       }
-      const created = (await client.query('INSERT INTO orders(user_id,pickup_at,total_cents) VALUES($1,$2,$3) RETURNING *', [req.user.id,data.pickupAt,total])).rows[0];
+      const created = (await client.query('INSERT INTO orders(user_id,pickup_at,total_cents) VALUES($1,$2,$3) RETURNING *', [req.user.id, data.pickupAt, total])).rows[0];
       for (const item of data.items) {
         const product = rows.find(row => row.id === item.productId);
-        await client.query('UPDATE products SET stock=stock-$1,version=version+1 WHERE id=$2', [item.quantity,item.productId]);
-        await client.query('INSERT INTO order_items(order_id,product_id,product_name,unit_price_cents,quantity) VALUES($1,$2,$3,$4,$5)', [created.id,product.id,product.name,product.price_cents,item.quantity]);
+        await client.query('UPDATE products SET stock=stock-$1,version=version+1 WHERE id=$2', [item.quantity, item.productId]);
+        await client.query('INSERT INTO order_items(order_id,product_id,product_name,unit_price_cents,quantity) VALUES($1,$2,$3,$4,$5)', [created.id, product.id, product.name, product.price_cents, item.quantity]);
       }
-      return { ...created, customer_name: req.user.name, items: data.items.map(item => {
-        const product = rows.find(row => row.id === item.productId);
-        return { productId: product.id, name: product.name, quantity: item.quantity, unitPriceCents: product.price_cents };
-      }) };
+      return {
+        ...created, customer_name: req.user.name, items: data.items.map(item => {
+          const product = rows.find(row => row.id === item.productId);
+          return { productId: product.id, name: product.name, quantity: item.quantity, unitPriceCents: product.price_cents };
+        })
+      };
     });
     res.status(201).json(order);
   }));
   app.get('/api/orders', authenticate, asyncRoute(async (req, res) => {
     const status = req.query.status ? z.enum(statuses).parse(req.query.status) : null;
-    const { rows } = await pool.query(`SELECT o.*,u.name AS customer_name, COALESCE(json_agg(json_build_object('productId',i.product_id,'name',i.product_name,'quantity',i.quantity,'unitPriceCents',i.unit_price_cents) ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL),'[]') AS items FROM orders o JOIN users u ON u.id=o.user_id LEFT JOIN order_items i ON i.order_id=o.id WHERE ($1::boolean OR o.user_id=$2) AND ($3::text IS NULL OR o.status=$3) GROUP BY o.id,u.name ORDER BY o.created_at DESC`, [req.user.role === 'staff',req.user.id,status]);
+    const { rows } = await pool.query(`SELECT o.*,u.name AS customer_name, COALESCE(json_agg(json_build_object('productId',i.product_id,'name',i.product_name,'quantity',i.quantity,'unitPriceCents',i.unit_price_cents) ORDER BY i.id) FILTER (WHERE i.id IS NOT NULL),'[]') AS items FROM orders o JOIN users u ON u.id=o.user_id LEFT JOIN order_items i ON i.order_id=o.id WHERE ($1::boolean OR o.user_id=$2) AND ($3::text IS NULL OR o.status=$3) GROUP BY o.id,u.name ORDER BY o.created_at DESC`, [req.user.role === 'staff', req.user.id, status]);
     res.json(rows);
   }));
   app.patch('/api/orders/:id/status', authenticate, asyncRoute(async (req, res) => {
@@ -162,9 +164,9 @@ export function createApp(pool, settings) {
       if (!canTransition(current.status, status, req.user.role === 'staff', current.user_id === req.user.id)) throw new HttpError(409, 'Esta mudança de status não é permitida.');
       if (status === 'cancelled') {
         const items = (await client.query('SELECT product_id,quantity FROM order_items WHERE order_id=$1 ORDER BY product_id', [id])).rows;
-        for (const item of items) await client.query('UPDATE products SET stock=stock+$1,version=version+1 WHERE id=$2', [item.quantity,item.product_id]);
+        for (const item of items) await client.query('UPDATE products SET stock=stock+$1,version=version+1 WHERE id=$2', [item.quantity, item.product_id]);
       }
-      return (await client.query('UPDATE orders SET status=$1,updated_at=now() WHERE id=$2 RETURNING *', [status,id])).rows[0];
+      return (await client.query('UPDATE orders SET status=$1,updated_at=now() WHERE id=$2 RETURNING *', [status, id])).rows[0];
     }); res.json(order);
   }));
   app.use((_req, _res, next) => next(new HttpError(404, 'Rota não encontrada.')));
