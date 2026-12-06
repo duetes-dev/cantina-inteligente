@@ -90,11 +90,13 @@ const categoryImages = {
 };
 function productImage(product) {
   return (
+    product.image_data ||
     foodImages.find((item) => item.match.test(product.name))?.url ||
     categoryImages[product.category_name] ||
     "https://images.unsplash.com/photo-1547592180-85f173990554?auto=format&fit=crop&w=900&q=85"
   );
 }
+
 const initialProduct = {
   name: "",
   description: "",
@@ -102,6 +104,7 @@ const initialProduct = {
   price: "",
   stock: "",
   active: true,
+  imageData: "",
 };
 
 async function request(path, { token, ...options } = {}) {
@@ -1226,6 +1229,7 @@ function Manage({ token, categories, onChange }) {
   useEffect(() => {
     load();
   }, [load]);
+
   function edit(product) {
     setEditing(product.id);
     setForm({
@@ -1236,8 +1240,44 @@ function Manage({ token, categories, onChange }) {
       stock: String(product.stock),
       active: product.active,
       version: product.version,
+      imageData: product.image_data || "",
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  function handleImageChange(event) {
+    const file = event.target.files?.[0];
+
+    if (!file) return;
+
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+
+    if (!allowedTypes.includes(file.type)) {
+      setError("Escolha uma imagem JPG, PNG ou WEBP.");
+      event.target.value = "";
+      return;
+    }
+
+    if (file.size > 4 * 1024 * 1024) {
+      setError("A imagem deve ter no máximo 4 MB.");
+      event.target.value = "";
+      return;
+    }
+
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      setForm((current) => ({
+        ...current,
+        imageData: reader.result,
+      }));
+      setError("");
+    };
+
+    reader.onerror = () => {
+      setError("Não foi possível carregar essa imagem.");
+    };
+
+    reader.readAsDataURL(file);
   }
   async function save(event) {
     event.preventDefault();
@@ -1256,6 +1296,7 @@ function Manage({ token, categories, onChange }) {
           priceCents,
           stock: Number(form.stock),
           active: form.active,
+          imageData: form.imageData || null,
           ...(editing ? { version: form.version } : {}),
         }),
       });
@@ -1351,6 +1392,37 @@ function Manage({ token, categories, onChange }) {
                 }
               />
             </label>
+            <div className="image-upload-field">
+              <label htmlFor="product-image">Imagem do produto</label>
+
+              <input
+                id="product-image"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleImageChange}
+              />
+
+              <small>Escolha uma foto JPG, PNG ou WEBP de até 4 MB.</small>
+
+              {form.imageData && (
+                <div className="image-preview">
+                  <img src={form.imageData} alt="Prévia da imagem do produto" />
+
+                  <button
+                    type="button"
+                    className="text-button danger"
+                    onClick={() =>
+                      setForm((current) => ({
+                        ...current,
+                        imageData: "",
+                      }))
+                    }
+                  >
+                    Remover imagem
+                  </button>
+                </div>
+              )}
+            </div>
             <div className="form-row">
               <label>
                 Categoria

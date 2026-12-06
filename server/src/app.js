@@ -9,7 +9,24 @@ import { z, ZodError } from 'zod';
 const idSchema = z.coerce.number().int().positive();
 const emailSchema = z.string().trim().email().max(254).transform(value => value.toLowerCase());
 const passwordSchema = z.string().min(10, 'A senha deve ter pelo menos 10 caracteres.').max(72).refine(value => Buffer.byteLength(value, 'utf8') <= 72, 'A senha deve ter no máximo 72 bytes.');
-const productSchema = z.object({ categoryId: idSchema, name: z.string().trim().min(2).max(100), description: z.string().trim().max(240).default(''), priceCents: z.number().int().min(1).max(1000000), stock: z.number().int().min(0).max(100000), active: z.boolean().default(true) });
+const productSchema = z.object({
+  categoryId: idSchema,
+  name: z.string().trim().min(2).max(100),
+  description: z.string().trim().max(240).default(""),
+  priceCents: z.number().int().min(1).max(1000000),
+  stock: z.number().int().min(0).max(100000),
+  active: z.boolean().default(true),
+  imageData: z.union([
+    z.string()
+      .max(5600000)
+      .regex(
+        /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/,
+        "A imagem deve ser JPG, PNG ou WEBP."
+      ),
+    z.literal(""),
+    z.null(),
+  ]).optional(),
+});
 const orderSchema = z.object({ pickupAt: z.string().datetime({ offset: true }), items: z.array(z.object({ productId: idSchema, quantity: z.number().int().min(1).max(20) })).min(1).max(30) });
 const statuses = ['received', 'preparing', 'ready', 'delivered', 'cancelled'];
 const nextStatus = { received: 'preparing', preparing: 'ready', ready: 'delivered' };
@@ -31,7 +48,7 @@ export function createApp(pool, settings) {
   const app = express();
   app.use(helmet());
   app.use(cors({ origin: settings.clientOrigin.split(',').map(origin => origin.trim()) }));
-  app.use(express.json({ limit: '32kb' }));
+  app.use(express.json({ limit: '6mb' }));
   const authLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false, message: { error: 'Muitas tentativas. Tente novamente mais tarde.' } });
   const tokenFor = user => jwt.sign({ sub: String(user.id) }, settings.jwtSecret, { expiresIn: '8h' });
   const safeUser = user => ({ id: user.id, name: user.name, email: user.email, role: user.role });
@@ -102,18 +119,71 @@ export function createApp(pool, settings) {
   app.get('/api/admin/products', authenticate, staff, asyncRoute(async (_req, res) => res.json((await pool.query('SELECT p.*,c.name AS category_name FROM products p JOIN categories c ON c.id=p.category_id ORDER BY p.name')).rows)));
   app.post('/api/products', authenticate, staff, asyncRoute(async (req, res) => {
     const p = productSchema.parse(req.body);
-    const { rows } = await pool.query('INSERT INTO products(category_id,name,description,price_cents,stock,active) VALUES($1,$2,$3,$4,$5,$6) RETURNING *', [p.categoryId, p.name, p.description, p.priceCents, p.stock, p.active]); res.status(201).json(rows[0]);
+
+    const { rows } = await pool.query(
+      `INSERT INTO products
+    (category_id, name, description, price_cents, stock, active, image_data)
+    VALUES ($1, $2, $3, $4, $5, $6, $7)
+    RETURNING *`,
+      [
+        p.categoryId,
+        p.name,
+        p.description,
+        p.priceCents,
+        p.stock,
+        p.active,
+        p.imageData || null,
+      ]
+    );
+
+    res.status(201).json(rows[0]);
   }));
   app.put('/api/products/:id', authenticate, staff, asyncRoute(async (req, res) => {
     const p = productSchema.parse(req.body);
     const version = z.number().int().min(0).parse(req.body.version);
     const id = idSchema.parse(req.params.id);
-    const { rows } = await pool.query('UPDATE products SET category_id=$1,name=$2,description=$3,price_cents=$4,stock=$5,active=$6,version=version+1 WHERE id=$7 AND version=$8 RETURNING *', [p.categoryId, p.name, p.description, p.priceCents, p.stock, p.active, id, version]);
+
+    const { rows } = await pool.query(
+      `UPDATE products
+    SET category_id = $1,
+        name = $2,
+        description = $3,
+        price_cents = $4,
+        stock = $5,
+        active = $6,
+        image_data = $7,
+        version = version + 1
+    WHERE id = $8 AND version = $9
+    RETURNING *`,
+      [
+        p.categoryId,
+        p.name,
+        p.description,
+        p.priceCents,
+        p.stock,
+        p.active,
+        p.imageData || null,
+        id,
+        version,
+      ]
+    );
+
     if (!rows[0]) {
-      const exists = await pool.query('SELECT id FROM products WHERE id=$1', [id]);
-      if (!exists.rowCount) throw new HttpError(404, 'Produto não encontrado.');
-      throw new HttpError(409, 'O produto mudou desde que você abriu a edição. Atualize a lista e tente novamente.');
+      const exists = await pool.query(
+        'SELECT id FROM products WHERE id = $1',
+        [id]
+      );
+
+      if (!exists.rowCount) {
+        throw new HttpError(404, 'Produto não encontrado.');
+      }
+
+      throw new HttpError(
+        409,
+        'O produto mudou desde que você abriu a edição. Atualize a lista e tente novamente.'
+      );
     }
+
     res.json(rows[0]);
   }));
   app.delete('/api/products/:id', authenticate, staff, asyncRoute(async (req, res) => {

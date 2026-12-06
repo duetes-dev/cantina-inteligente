@@ -1811,3 +1811,45 @@ footer {
     height: 135px;
   }
 }
+
+.image-upload-field {
+  display: grid;
+  gap: 8px;
+}
+
+.image-upload-field > label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.image-upload-field input[type="file"] {
+  width: 100%;
+  padding: 12px;
+  border: 1px dashed #d6c9ad;
+  border-radius: 10px;
+  background: #fffaf0;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.image-upload-field small {
+  color: #849189;
+  font-size: 11px;
+}
+
+.image-preview {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.image-preview img {
+  width: 130px;
+  height: 100px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid #eadfc9;
+}
